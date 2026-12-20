@@ -6,22 +6,15 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Theos
+      - name: Build dylib
         run: |
-          brew install ldid xz dpkg make
-          git clone --depth=1 --recursive https://github.com/theos/theos.git $HOME/theos
-          $HOME/theos/bin/update-theos || true
-          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
-      - name: Build
-        run: |
-          export THEOS=$HOME/theos
-          make clean all PACKAGE_BUILDNAME=ci || true
-          make all
-          ls -R .theos/obj packages || true
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun -sdk iphoneos clang -arch arm64 -dynamiclib \
+            -isysroot "$SDK" -miphoneos-version-min=15.0 \
+            -framework UIKit -framework Foundation -fobjc-arc \
+            -o 8BPMod.dylib Tweak.m
+          ls -lh 8BPMod.dylib
       - uses: actions/upload-artifact@v4
         with:
           name: 8bpmod
-          path: |
-            .theos/obj/**/8BPMod.dylib
-            packages/*.deb
-          if-no-files-found: warn
+          path: 8BPMod.dylib
