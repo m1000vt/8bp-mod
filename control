@@ -1,0 +1,9 @@
+Package: com.8bp.mod
+Name: 8BP Mod
+Version: 0.1
+Architecture: iphoneos-arm64
+Description: 8 Ball Pool mod menu base
+Maintainer: smith
+Author: smith
+Section: Tweaks
+Depends: mobilesubstrate
