@@ -131,7 +131,7 @@ static void entry(void) {
     NSLog(@"[8BPMOD] loaded v0.3");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @try {
-            applyRuntimeHooks();
+            // applyRuntimeHooks(); // desativado pra teste estabilidade
             UIWindow *key = nil;
             if (@available(iOS 13.0, *)) {
                 for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
