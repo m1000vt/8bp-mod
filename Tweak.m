@@ -128,18 +128,25 @@ static void applyRuntimeHooks(void) {
 
 __attribute__((constructor))
 static void entry(void) {
-    NSLog(@"[8BPMOD] loaded v0.2");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        // menu
-        UIWindow *key = nil;
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]]) {
-                UIWindowScene *ws = (UIWindowScene *)scene;
-                for (UIWindow *w in ws.windows) { if (w.isKeyWindow) { key = w; break; } }
+    NSLog(@"[8BPMOD] loaded v0.3");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        @try {
+            applyRuntimeHooks();
+            UIWindow *key = nil;
+            if (@available(iOS 13.0, *)) {
+                for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                    if ([scene isKindOfClass:[UIWindowScene class]] &&
+                        ((UIWindowScene*)scene).activationState == UISceneActivationStateForegroundActive) {
+                        for (UIWindow *w in ((UIWindowScene*)scene).windows) { if (w.isKeyWindow) { key = w; break; } }
+                    }
+                    if (key) break;
+                }
             }
-            if (key) break;
+            if (!key) key = [UIApplication sharedApplication].keyWindow;
+            if (key) buildMenu(key);
+            else NSLog(@"[8BPMOD] no keyWindow yet");
+        } @catch (NSException *e) {
+            NSLog(@"[8BPMOD] entry error: %@", e);
         }
-        if (key) buildMenu(key);
-        applyRuntimeHooks();
     });
 }
