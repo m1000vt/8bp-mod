@@ -1,0 +1,20 @@
+name: Build stub
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun -sdk iphoneos clang -arch arm64 -dynamiclib \
+            -isysroot "$SDK" -miphoneos-version-min=15.0 \
+            -framework Foundation -fobjc-arc \
+            -o libloader_stub stub.m
+          ls -lh libloader_stub
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stub
+          path: libloader_stub
