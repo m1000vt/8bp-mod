@@ -8,8 +8,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Theos
         run: |
-          brew install ldid xz dpkg
-          git clone --depth=1 https://github.com/theos/theos.git $HOME/theos
+          brew install ldid xz dpkg make
+          git clone --depth=1 --recursive https://github.com/theos/theos.git $HOME/theos
+          $HOME/theos/bin/update-theos || true
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
       - name: Build
         run: |
