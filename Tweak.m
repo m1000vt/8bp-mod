@@ -201,6 +201,32 @@ static void buildMenu(UIWindow *key) {
     NSLog(@"[8BPMOD] menu ready v0.5");
 }
 
+static void installSideloadBypass(void) {
+    @try {
+        Class ac = objc_getClass("UIAlertController");
+        if (!ac) return;
+        SEL sel = @selector(alertControllerWithTitle:message:preferredStyle:);
+        Method m = class_getClassMethod(ac, sel);
+        if (!m) return;
+        IMP orig = method_getImplementation(m);
+        IMP repl = imp_implementationWithBlock(^id(id cls, NSString *title, NSString *message, long style) {
+            NSString *t = [[(title ?: @"") lowercaseString] copy];
+            NSString *msg = [[(message ?: @"") lowercaseString] copy];
+            if ([msg containsString:@"unofficial"] || [msg containsString:@"cannot be installed"] ||
+                [msg containsString:@"not installed from"] || [msg containsString:@"app store"] && [msg containsString:@"install"]) {
+                NSLog(@"[8BPMOD] blocked sideload alert: %@ | %@", title, message);
+                // devolve alerta inofensivo que não derruba fluxo
+                return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, @"", @"", style);
+            }
+            return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, title, message, style);
+        });
+        method_setImplementation(m, repl);
+        NSLog(@"[8BPMOD] sideload alert hook installed");
+    } @catch (NSException *e) {
+        NSLog(@"[8BPMOD] sideloadBypass error: %@", e);
+    }
+}
+
 __attribute__((constructor))
 static void entry(void) {
     // nada pesado no constructor: só agenda UI
@@ -212,6 +238,7 @@ static void entry(void) {
                 g_longLines = NO;
             }
             NSLog(@"[8BPMOD] loaded v0.5 longLines=%d", g_longLines);
+            installSideloadBypass();
 
             UIWindow *key = nil;
             if (@available(iOS 13.0, *)) {
