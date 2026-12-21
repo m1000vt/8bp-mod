@@ -201,27 +201,74 @@ static void buildMenu(UIWindow *key) {
     NSLog(@"[8BPMOD] menu ready v0.5");
 }
 
+static volatile BOOL g_blockExit = NO;
+static void (*orig_exit)(int) = NULL;
+static void (*orig_abort)(void) = NULL;
+static void (*orig__exit)(int) = NULL;
+
+static void my_exit(int code) {
+    if (g_blockExit) { NSLog(@"[8BPMOD] blocked exit(%d)", code); return; }
+    if (orig_exit) orig_exit(code);
+}
+static void my_abort(void) {
+    if (g_blockExit) { NSLog(@"[8BPMOD] blocked abort()"); return; }
+    if (orig_abort) orig_abort();
+}
+static void my__exit(int code) {
+    if (g_blockExit) { NSLog(@"[8BPMOD] blocked _exit(%d)", code); return; }
+    if (orig__exit) orig__exit(code);
+}
+
 static void installSideloadBypass(void) {
     @try {
-        Class ac = objc_getClass("UIAlertController");
-        if (!ac) return;
-        SEL sel = @selector(alertControllerWithTitle:message:preferredStyle:);
-        Method m = class_getClassMethod(ac, sel);
-        if (!m) return;
-        IMP orig = method_getImplementation(m);
-        IMP repl = imp_implementationWithBlock(^id(id cls, NSString *title, NSString *message, long style) {
-            NSString *t = [[(title ?: @"") lowercaseString] copy];
-            NSString *msg = [[(message ?: @"") lowercaseString] copy];
-            if ([msg containsString:@"unofficial"] || [msg containsString:@"cannot be installed"] ||
-                [msg containsString:@"not installed from"] || [msg containsString:@"app store"] && [msg containsString:@"install"]) {
-                NSLog(@"[8BPMOD] blocked sideload alert: %@ | %@", title, message);
-                // devolve alerta inofensivo que não derruba fluxo
-                return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, sel, @"", @"", style);
-            }
-            return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, sel, title, message, style);
+        // ativa bloqueio de exit após 5s (deixa boot normal)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            g_blockExit = YES;
+            NSLog(@"[8BPMOD] exit-block armed");
         });
-        method_setImplementation(m, repl);
-        NSLog(@"[8BPMOD] sideload alert hook installed");
+
+        Class ac = objc_getClass("UIAlertController");
+        if (ac) {
+            SEL sel = @selector(alertControllerWithTitle:message:preferredStyle:);
+            Method m = class_getClassMethod(ac, sel);
+            if (m) {
+                IMP orig = method_getImplementation(m);
+                IMP repl = imp_implementationWithBlock(^id(id cls, NSString *title, NSString *message, long style) {
+                    NSString *msg = [(message ?: @"") lowercaseString];
+                    NSString *ttl = [(title ?: @"") lowercaseString];
+                    BOOL bad = ([msg containsString:@"unofficial"] || [msg containsString:@"cannot be installed"] ||
+                                [msg containsString:@"not installed from"] ||
+                                ([msg containsString:@"app store"] && ([msg containsString:@"install"] || [msg containsString:@"official"])) ||
+                                [ttl containsString:@"unofficial"]);
+                    if (bad) {
+                        NSLog(@"[8BPMOD] blocked sideload alert: %@ | %@", title, message);
+                        g_blockExit = YES;
+                        return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, sel, @"", @"", style);
+                    }
+                    return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, sel, title, message, style);
+                });
+                method_setImplementation(m, repl);
+                NSLog(@"[8BPMOD] sideload alert hook installed");
+            }
+        }
+
+        // hook exit/abort via fishhook-like simple rebind not available; use dlsym symbols through method swizzle isn't right.
+        // fallback: hook via C function pointers using MSFindSymbol not here. We'll use dispatch_source signal? no.
+        // Simple: override by rebinding common calls through Objective-C runtime not possible.
+        // Instead hook UIApplication terminate methods.
+        Class ui = objc_getClass("UIApplication");
+        if (ui) {
+            SEL t1 = NSSelectorFromString(@"terminateWithSuccess");
+            Method m1 = class_getInstanceMethod(ui, t1);
+            if (m1) {
+                IMP o1 = method_getImplementation(m1);
+                method_setImplementation(m1, imp_implementationWithBlock(^void(id self_) {
+                    if (g_blockExit) { NSLog(@"[8BPMOD] blocked terminateWithSuccess"); return; }
+                    ((void(*)(id,SEL))o1)(self_, t1);
+                }));
+                NSLog(@"[8BPMOD] hooked terminateWithSuccess");
+            }
+        }
     } @catch (NSException *e) {
         NSLog(@"[8BPMOD] sideloadBypass error: %@", e);
     }
