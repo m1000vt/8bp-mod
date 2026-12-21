@@ -152,7 +152,7 @@ static void buildMenu(UIWindow *key) {
     [v addSubview:title];
 
     UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(12, 30, 220, 16)];
-    sub.text = @"8BP Mod • sandbox do jogo";
+    sub.text = @"8BP Mod v0.5 • sandbox do jogo";
     sub.textColor = [UIColor colorWithWhite:0.72 alpha:1];
     sub.font = [UIFont systemFontOfSize:10];
     [v addSubview:sub];
@@ -198,42 +198,45 @@ static void buildMenu(UIWindow *key) {
     [key addSubview:btn];
 
     gWindow.hidden = NO; // mostra ao abrir pra confirmar que carregou
-    NSLog(@"[8BPMOD] menu ready");
+    NSLog(@"[8BPMOD] menu ready v0.5");
 }
 
 __attribute__((constructor))
 static void entry(void) {
-    @try {
-        g_longLines = [[NSUserDefaults standardUserDefaults] boolForKey:kLongLinesKey];
-        // default OFF para estabilidade; usuário liga e aplica
-        NSLog(@"[8BPMOD] loaded v0.4 longLines=%d", g_longLines);
-    } @catch (__unused NSException *e) {
-        g_longLines = NO;
-    }
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    // nada pesado no constructor: só agenda UI
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @try {
+            @try {
+                g_longLines = [[NSUserDefaults standardUserDefaults] boolForKey:kLongLinesKey];
+            } @catch (__unused NSException *e) {
+                g_longLines = NO;
+            }
+            NSLog(@"[8BPMOD] loaded v0.5 longLines=%d", g_longLines);
+
             UIWindow *key = nil;
             if (@available(iOS 13.0, *)) {
                 for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-                    if ([scene isKindOfClass:[UIWindowScene class]] &&
-                        ((UIWindowScene *)scene).activationState == UISceneActivationStateForegroundActive) {
-                        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                            if (w.isKeyWindow) { key = w; break; }
-                        }
+                    if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                    UIWindowScene *ws = (UIWindowScene *)scene;
+                    if (ws.activationState != UISceneActivationStateForegroundActive) continue;
+                    for (UIWindow *w in ws.windows) {
+                        if (w.isKeyWindow) { key = w; break; }
                     }
                     if (key) break;
                 }
                 if (!key) {
                     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-                        if ([scene isKindOfClass:[UIWindowScene class]]) {
-                            for (UIWindow *w in ((UIWindowScene *)scene).windows) { key = w; if (key) break; }
-                        }
+                        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+                        UIWindowScene *ws = (UIWindowScene *)scene;
+                        for (UIWindow *w in ws.windows) { key = w; if (key) break; }
                         if (key) break;
                     }
                 }
             }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
             if (!key) key = [UIApplication sharedApplication].keyWindow;
+#pragma clang diagnostic pop
             if (key) buildMenu(key);
             else NSLog(@"[8BPMOD] no keyWindow yet");
         } @catch (NSException *e) {
