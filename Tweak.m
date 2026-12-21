@@ -237,7 +237,7 @@ static void rebind_symbol(const char *name, void *replacement, void **original) 
         struct symtab_command *symtab = NULL;
         struct segment_command_64 *linkedit = NULL;
         struct segment_command_64 *data_seg = NULL;
-        nlist_64 *symtab_ptr = NULL;
+        struct nlist_64 *symtab_ptr = NULL;
         char *strtab_ptr = NULL;
 
         for (uint32_t j = 0; j < header->ncmds; j++) {
@@ -253,7 +253,7 @@ static void rebind_symbol(const char *name, void *replacement, void **original) 
         }
         if (!symtab || !linkedit) continue;
         uintptr_t linkedit_base = (uintptr_t)slide + linkedit->vmaddr - linkedit->fileoff;
-        symtab_ptr = (nlist_64 *)(linkedit_base + symtab->symoff);
+        symtab_ptr = (struct nlist_64 *)(linkedit_base + symtab->symoff);
         strtab_ptr = (char *)(linkedit_base + symtab->stroff);
 
         // walk load commands again for sections
