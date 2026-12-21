@@ -2,70 +2,53 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-static BOOL g_longLines = YES;
+static BOOL g_longLines = NO;
+static int g_hookCount = 0;
 static UIWindow *gWindow = nil;
+static UILabel *gStatus = nil;
+static UISwitch *gSw = nil;
+
+static NSString *const kLongLinesKey = @"8bp_longlines_enabled";
 
 @interface BPM : NSObject
 + (void)toggle;
 + (void)toggleLines:(UISwitch *)s;
++ (void)applyHooks;
 @end
+
 @implementation BPM
-+ (void)toggle { if (gWindow) gWindow.hidden = !gWindow.hidden; }
-+ (void)toggleLines:(UISwitch *)s { g_longLines = s.isOn; NSLog(@"[8BPMOD] longLines=%d", g_longLines); }
-@end
-
-static void buildMenu(UIWindow *key) {
-    if (gWindow) return;
-    UIWindowScene *scene = key.windowScene;
-    if (scene) gWindow = [[UIWindow alloc] initWithWindowScene:scene];
-    else gWindow = [[UIWindow alloc] initWithFrame:CGRectMake(20,120,230,190)];
-    gWindow.frame = CGRectMake(20,120,230,190);
-    gWindow.windowLevel = UIWindowLevelAlert + 1;
-    gWindow.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.78];
-    gWindow.layer.cornerRadius = 12;
-    gWindow.clipsToBounds = YES;
-    gWindow.hidden = YES;
-    gWindow.rootViewController = [UIViewController new];
-    UIView *v = gWindow.rootViewController.view;
-
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(10,10,210,24)];
-    title.text = @"8BP Mod";
-    title.textColor = [UIColor colorWithRed:0.4 green:0.8 blue:1.0 alpha:1];
-    title.font = [UIFont boldSystemFontOfSize:16];
-    [v addSubview:title];
-
-    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(10,56,130,24)];
-    lbl.text = @"Long Lines";
-    lbl.textColor = UIColor.whiteColor;
-    [v addSubview:lbl];
-
-    UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectMake(160,52,60,30)];
-    sw.on = g_longLines;
-    [sw addTarget:[BPM class] action:@selector(toggleLines:) forControlEvents:UIControlEventValueChanged];
-    [v addSubview:sw];
-
-    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(10,92,210,86)];
-    note.numberOfLines = 0;
-    note.font = [UIFont systemFontOfSize:11];
-    note.textColor = [UIColor colorWithWhite:0.85 alpha:1];
-    note.text = @"Hooks runtime por nome (guideline/trajectory/range).";
-    [v addSubview:note];
-
-    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    btn.frame = CGRectMake(key.bounds.size.width - 58, 120, 44, 44);
-    btn.backgroundColor = [UIColor colorWithRed:0.1 green:0.6 blue:1.0 alpha:0.95];
-    btn.layer.cornerRadius = 22;
-    [btn setTitle:@"M" forState:UIControlStateNormal];
-    [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    [btn addTarget:[BPM class] action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
-    [key addSubview:btn];
++ (void)toggle {
+    if (gWindow) gWindow.hidden = !gWindow.hidden;
 }
+
++ (void)save {
+    [[NSUserDefaults standardUserDefaults] setBool:g_longLines forKey:kLongLinesKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
++ (void)toggleLines:(UISwitch *)s {
+    g_longLines = s.isOn;
+    [self save];
+    if (gStatus) gStatus.text = [NSString stringWithFormat:@"Linhas longas: %@ | hooks: %d", g_longLines ? @"ON" : @"OFF", g_hookCount];
+    NSLog(@"[8BPMOD] longLines=%d", g_longLines);
+}
+
++ (void)applyHooks {
+    extern void applyRuntimeHooks(void);
+    applyRuntimeHooks();
+    if (gStatus) gStatus.text = [NSString stringWithFormat:@"Linhas longas: %@ | hooks: %d", g_longLines ? @"ON" : @"OFF", g_hookCount];
+}
+@end
 
 static BOOL selContains(SEL sel, const char *needle) {
     const char *n = sel_getName(sel);
     if (!n) return NO;
-    char low[256]; size_t i=0; for(; n[i] && i<255; i++){ char c=n[i]; low[i]=(c>='A'&&c<='Z')?c+32:c; } low[i]=0;
-    char nd[128]; size_t j=0; for(; needle[j] && j<127; j++){ char c=needle[j]; nd[j]=(c>='A'&&c<='Z')?c+32:c; } nd[j]=0;
+    char low[256]; size_t i = 0;
+    for (; n[i] && i < 255; i++) { char c = n[i]; low[i] = (c >= 'A' && c <= 'Z') ? (c + 32) : c; }
+    low[i] = 0;
+    char nd[128]; size_t j = 0;
+    for (; needle[j] && j < 127; j++) { char c = needle[j]; nd[j] = (c >= 'A' && c <= 'Z') ? (c + 32) : c; }
+    nd[j] = 0;
     return strstr(low, nd) != NULL;
 }
 
@@ -75,11 +58,13 @@ static void swizzleBool(Class cls, SEL sel, BOOL force) {
     const char *enc = method_getTypeEncoding(m);
     if (!enc || (enc[0] != 'B' && enc[0] != 'c')) return;
     IMP orig = method_getImplementation(m);
+    if (!orig) return;
     IMP repl = imp_implementationWithBlock(^BOOL(id self_) {
         if (g_longLines) return force;
         return ((BOOL(*)(id,SEL))orig)(self_, sel);
     });
     method_setImplementation(m, repl);
+    g_hookCount++;
     NSLog(@"[8BPMOD] hooked BOOL %s::%s -> %d", class_getName(cls), sel_getName(sel), force);
 }
 
@@ -89,57 +74,163 @@ static void swizzleFloat(Class cls, SEL sel, float forceVal) {
     const char *enc = method_getTypeEncoding(m);
     if (!enc || enc[0] != 'f') return;
     IMP orig = method_getImplementation(m);
+    if (!orig) return;
     IMP repl = imp_implementationWithBlock(^float(id self_) {
         if (g_longLines) return forceVal;
         return ((float(*)(id,SEL))orig)(self_, sel);
     });
     method_setImplementation(m, repl);
+    g_hookCount++;
     NSLog(@"[8BPMOD] hooked float %s::%s -> %f", class_getName(cls), sel_getName(sel), forceVal);
 }
 
-static void applyRuntimeHooks(void) {
-    unsigned int count = 0;
-    Class *classes = objc_copyClassList(&count);
-    int hooked = 0;
-    for (unsigned int i = 0; i < count; i++) {
-        Class cls = classes[i];
-        unsigned int mc = 0;
-        Method *methods = class_copyMethodList(cls, &mc);
-        for (unsigned int j = 0; j < mc; j++) {
-            SEL sel = method_getName(methods[j]);
-            const char *enc = method_getTypeEncoding(methods[j]);
-            if (!enc) continue;
-            if ((selContains(sel, "wideguideline") || selContains(sel, "cueballtrajectory") || selContains(sel, "showguideline")) &&
-                !selContains(sel, "set") && !selContains(sel, "noguidelines")) {
-                if (enc[0]=='B' || enc[0]=='c') { swizzleBool(cls, sel, YES); hooked++; }
+void applyRuntimeHooks(void) {
+    @try {
+        unsigned int count = 0;
+        Class *classes = objc_copyClassList(&count);
+        int before = g_hookCount;
+        for (unsigned int i = 0; i < count; i++) {
+            Class cls = classes[i];
+            const char *cn = class_getName(cls);
+            if (!cn) continue;
+            // filtro leve: evita varrer tudo sem necessidade
+            // ainda varremos, mas só aplicamos em selectors alvo
+            unsigned int mc = 0;
+            Method *methods = class_copyMethodList(cls, &mc);
+            for (unsigned int j = 0; j < mc; j++) {
+                SEL sel = method_getName(methods[j]);
+                const char *enc = method_getTypeEncoding(methods[j]);
+                if (!enc) continue;
+                if (selContains(sel, "set")) continue;
+                if ((selContains(sel, "wideguideline") || selContains(sel, "cueballtrajectory") || selContains(sel, "showguideline")) &&
+                    !selContains(sel, "noguidelines")) {
+                    if (enc[0] == 'B' || enc[0] == 'c') { swizzleBool(cls, sel, YES); }
+                } else if (selContains(sel, "noguidelines")) {
+                    if (enc[0] == 'B' || enc[0] == 'c') { swizzleBool(cls, sel, NO); }
+                } else if (selContains(sel, "guidelinerange") || selContains(sel, "guidelinelength")) {
+                    if (enc[0] == 'f') { swizzleFloat(cls, sel, 99999.0f); }
+                }
             }
-            if (selContains(sel, "noguidelines") && !selContains(sel, "set")) {
-                if (enc[0]=='B' || enc[0]=='c') { swizzleBool(cls, sel, NO); hooked++; }
-            }
-            if ((selContains(sel, "guidelinerange") || selContains(sel, "guidelinelength")) && !selContains(sel, "set")) {
-                if (enc[0]=='f') { swizzleFloat(cls, sel, 99999.0f); hooked++; }
-            }
+            if (methods) free(methods);
         }
-        if (methods) free(methods);
+        if (classes) free(classes);
+        NSLog(@"[8BPMOD] runtime hooks applied: +%d total=%d", g_hookCount - before, g_hookCount);
+    } @catch (NSException *e) {
+        NSLog(@"[8BPMOD] applyRuntimeHooks error: %@", e);
     }
-    if (classes) free(classes);
-    NSLog(@"[8BPMOD] runtime hooks applied: %d", hooked);
+}
+
+static void buildMenu(UIWindow *key) {
+    if (gWindow) return;
+    UIWindowScene *scene = nil;
+    if (@available(iOS 13.0, *)) scene = key.windowScene;
+
+    CGRect frame = CGRectMake(20, 120, 250, 210);
+    if (@available(iOS 13.0, *)) {
+        if (scene) gWindow = [[UIWindow alloc] initWithWindowScene:scene];
+        else gWindow = [[UIWindow alloc] initWithFrame:frame];
+    } else {
+        gWindow = [[UIWindow alloc] initWithFrame:frame];
+    }
+    gWindow.frame = frame;
+    gWindow.windowLevel = UIWindowLevelAlert + 1;
+    gWindow.backgroundColor = [[UIColor colorWithRed:0.08 green:0.09 blue:0.11 alpha:0.94] colorWithAlphaComponent:0.94];
+    gWindow.layer.cornerRadius = 14;
+    gWindow.clipsToBounds = YES;
+    gWindow.hidden = YES;
+    gWindow.userInteractionEnabled = YES;
+
+    UIViewController *vc = [UIViewController new];
+    gWindow.rootViewController = vc;
+    UIView *v = vc.view;
+    v.userInteractionEnabled = YES;
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 10, 180, 26)];
+    title.text = @"Calculadora"; // disfarce
+    title.textColor = [UIColor colorWithRed:0.45 green:0.82 blue:1.0 alpha:1];
+    title.font = [UIFont boldSystemFontOfSize:17];
+    [v addSubview:title];
+
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(12, 30, 220, 16)];
+    sub.text = @"8BP Mod • sandbox do jogo";
+    sub.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    sub.font = [UIFont systemFontOfSize:10];
+    [v addSubview:sub];
+
+    UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(12, 62, 140, 24)];
+    lbl.text = @"Linhas longas";
+    lbl.textColor = UIColor.whiteColor;
+    lbl.font = [UIFont systemFontOfSize:15];
+    [v addSubview:lbl];
+
+    gSw = [[UISwitch alloc] initWithFrame:CGRectMake(180, 58, 60, 30)];
+    gSw.on = g_longLines;
+    [gSw addTarget:[BPM class] action:@selector(toggleLines:) forControlEvents:UIControlEventValueChanged];
+    [v addSubview:gSw];
+
+    UIButton *apply = [UIButton buttonWithType:UIButtonTypeSystem];
+    apply.frame = CGRectMake(12, 100, 226, 34);
+    apply.backgroundColor = [UIColor colorWithRed:0.12 green:0.55 blue:0.95 alpha:0.95];
+    apply.layer.cornerRadius = 8;
+    [apply setTitle:@"Aplicar hooks" forState:UIControlStateNormal];
+    [apply setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [apply addTarget:[BPM class] action:@selector(applyHooks) forControlEvents:UIControlEventTouchUpInside];
+    [v addSubview:apply];
+
+    gStatus = [[UILabel alloc] initWithFrame:CGRectMake(12, 142, 226, 56)];
+    gStatus.numberOfLines = 0;
+    gStatus.font = [UIFont systemFontOfSize:11];
+    gStatus.textColor = [UIColor colorWithWhite:0.85 alpha:1];
+    gStatus.text = [NSString stringWithFormat:@"Linhas longas: %@ | hooks: %d\nToque C= para abrir/fechar.", g_longLines ? @"ON" : @"OFF", g_hookCount];
+    [v addSubview:gStatus];
+
+    // botão flutuante (disfarce calculadora)
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.frame = CGRectMake([UIScreen mainScreen].bounds.size.width - 62, 140, 48, 48);
+    btn.backgroundColor = [UIColor colorWithRed:0.14 green:0.14 blue:0.16 alpha:0.95];
+    btn.layer.cornerRadius = 12;
+    btn.layer.borderWidth = 1;
+    btn.layer.borderColor = [UIColor colorWithRed:0.45 green:0.82 blue:1.0 alpha:0.8].CGColor;
+    [btn setTitle:@"C=" forState:UIControlStateNormal];
+    btn.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [btn setTitleColor:[UIColor colorWithRed:0.45 green:0.82 blue:1.0 alpha:1] forState:UIControlStateNormal];
+    [btn addTarget:[BPM class] action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
+    [key addSubview:btn];
+
+    gWindow.hidden = NO; // mostra ao abrir pra confirmar que carregou
+    NSLog(@"[8BPMOD] menu ready");
 }
 
 __attribute__((constructor))
 static void entry(void) {
-    NSLog(@"[8BPMOD] loaded v0.3");
+    @try {
+        g_longLines = [[NSUserDefaults standardUserDefaults] boolForKey:kLongLinesKey];
+        // default OFF para estabilidade; usuário liga e aplica
+        NSLog(@"[8BPMOD] loaded v0.4 longLines=%d", g_longLines);
+    } @catch (__unused NSException *e) {
+        g_longLines = NO;
+    }
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         @try {
-            // applyRuntimeHooks(); // desativado pra teste estabilidade
             UIWindow *key = nil;
             if (@available(iOS 13.0, *)) {
                 for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
                     if ([scene isKindOfClass:[UIWindowScene class]] &&
-                        ((UIWindowScene*)scene).activationState == UISceneActivationStateForegroundActive) {
-                        for (UIWindow *w in ((UIWindowScene*)scene).windows) { if (w.isKeyWindow) { key = w; break; } }
+                        ((UIWindowScene *)scene).activationState == UISceneActivationStateForegroundActive) {
+                        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                            if (w.isKeyWindow) { key = w; break; }
+                        }
                     }
                     if (key) break;
+                }
+                if (!key) {
+                    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                        if ([scene isKindOfClass:[UIWindowScene class]]) {
+                            for (UIWindow *w in ((UIWindowScene *)scene).windows) { key = w; if (key) break; }
+                        }
+                        if (key) break;
+                    }
                 }
             }
             if (!key) key = [UIApplication sharedApplication].keyWindow;
