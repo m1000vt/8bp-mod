@@ -216,9 +216,9 @@ static void installSideloadBypass(void) {
                 [msg containsString:@"not installed from"] || [msg containsString:@"app store"] && [msg containsString:@"install"]) {
                 NSLog(@"[8BPMOD] blocked sideload alert: %@ | %@", title, message);
                 // devolve alerta inofensivo que não derruba fluxo
-                return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, @"", @"", style);
+                return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, sel, @"", @"", style);
             }
-            return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, title, message, style);
+            return ((id(*)(id,SEL,NSString*,NSString*,long))orig)(cls, sel, title, message, style);
         });
         method_setImplementation(m, repl);
         NSLog(@"[8BPMOD] sideload alert hook installed");
