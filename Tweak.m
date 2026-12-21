@@ -1,6 +1,13 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <math.h>
+#import <dlfcn.h>
+#import <mach-o/dyld.h>
+#import <mach-o/nlist.h>
+#import <string.h>
+#import <stdint.h>
+#import <sys/mman.h>
+#import <unistd.h>
 
 static BOOL g_longLines = NO;
 static int g_hookCount = 0;
@@ -207,16 +214,83 @@ static void (*orig_abort)(void) = NULL;
 static void (*orig__exit)(int) = NULL;
 
 static void my_exit(int code) {
-    if (g_blockExit) { NSLog(@"[8BPMOD] blocked exit(%d)", code); return; }
+    if (g_blockExit) { NSLog(@"[8BPMOD] blocked exit(%d)", code); while(1){sleep(3600);} }
     if (orig_exit) orig_exit(code);
 }
 static void my_abort(void) {
-    if (g_blockExit) { NSLog(@"[8BPMOD] blocked abort()"); return; }
+    if (g_blockExit) { NSLog(@"[8BPMOD] blocked abort()"); while(1){sleep(3600);} }
     if (orig_abort) orig_abort();
 }
 static void my__exit(int code) {
-    if (g_blockExit) { NSLog(@"[8BPMOD] blocked _exit(%d)", code); return; }
+    if (g_blockExit) { NSLog(@"[8BPMOD] blocked _exit(%d)", code); while(1) { sleep(3600); } }
     if (orig__exit) orig__exit(code);
+}
+
+static void rebind_symbol(const char *name, void *replacement, void **original) {
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const struct mach_header_64 *header = (const struct mach_header_64 *)_dyld_get_image_header(i);
+        if (!header || header->magic != MH_MAGIC_64) continue;
+        intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+
+        struct load_command *lc = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));
+        struct symtab_command *symtab = NULL;
+        struct segment_command_64 *linkedit = NULL;
+        struct segment_command_64 *data_seg = NULL;
+        nlist_64 *symtab_ptr = NULL;
+        char *strtab_ptr = NULL;
+
+        for (uint32_t j = 0; j < header->ncmds; j++) {
+            if (lc->cmd == LC_SYMTAB) symtab = (struct symtab_command *)lc;
+            else if (lc->cmd == LC_SEGMENT_64) {
+                struct segment_command_64 *seg = (struct segment_command_64 *)lc;
+                if (strcmp(seg->segname, "__LINKEDIT") == 0) linkedit = seg;
+                if (strcmp(seg->segname, "__DATA") == 0 || strcmp(seg->segname, "__DATA_CONST") == 0) {
+                    // scan this data segment for lazy/nonlazy pointers
+                }
+            }
+            lc = (struct load_command *)((uint8_t *)lc + lc->cmdsize);
+        }
+        if (!symtab || !linkedit) continue;
+        uintptr_t linkedit_base = (uintptr_t)slide + linkedit->vmaddr - linkedit->fileoff;
+        symtab_ptr = (nlist_64 *)(linkedit_base + symtab->symoff);
+        strtab_ptr = (char *)(linkedit_base + symtab->stroff);
+
+        // walk load commands again for sections
+        lc = (struct load_command *)((uint8_t *)header + sizeof(struct mach_header_64));
+        for (uint32_t j = 0; j < header->ncmds; j++) {
+            if (lc->cmd == LC_SEGMENT_64) {
+                struct segment_command_64 *seg = (struct segment_command_64 *)lc;
+                struct section_64 *sec = (struct section_64 *)((uint8_t *)seg + sizeof(struct segment_command_64));
+                for (uint32_t k = 0; k < seg->nsects; k++) {
+                    uint32_t type = sec[k].flags & SECTION_TYPE;
+                    if (type != S_LAZY_SYMBOL_POINTERS && type != S_NON_LAZY_SYMBOL_POINTERS) continue;
+                    uint32_t *indirect = (uint32_t *)(linkedit_base + sec[k].reserved1);
+                    void **bindings = (void **)((uintptr_t)slide + sec[k].addr);
+                    uint32_t nslots = (uint32_t)(sec[k].size / sizeof(void *));
+                    for (uint32_t sidx = 0; sidx < nslots; sidx++) {
+                        uint32_t sym_index = indirect[sidx];
+                        if (sym_index == INDIRECT_SYMBOL_ABS || sym_index == INDIRECT_SYMBOL_LOCAL ||
+                            sym_index == (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS)) continue;
+                        if (sym_index >= symtab->nsyms) continue;
+                        uint32_t strx = symtab_ptr[sym_index].n_un.n_strx;
+                        if (strx == 0) continue;
+                        const char *symname = strtab_ptr + strx;
+                        if (!symname) continue;
+                        // symbols look like "_exit"
+                        if (strcmp(symname, name) == 0 || (symname[0] == '_' && strcmp(symname + 1, name) == 0)) {
+                            if (original && !*original) *original = bindings[sidx];
+                            vm_prot_t prot = VM_PROT_READ | VM_PROT_WRITE;
+                            mprotect((void *)((uintptr_t)bindings & ~0xFFFUL), 0x4000, prot);
+                            bindings[sidx] = replacement;
+                            NSLog(@"[8BPMOD] rebound %s in image %u slot %u", name, i, sidx);
+                        }
+                    }
+                }
+            }
+            lc = (struct load_command *)((uint8_t *)lc + lc->cmdsize);
+        }
+    }
 }
 
 static void installSideloadBypass(void) {
@@ -252,10 +326,14 @@ static void installSideloadBypass(void) {
             }
         }
 
-        // hook exit/abort via fishhook-like simple rebind not available; use dlsym symbols through method swizzle isn't right.
-        // fallback: hook via C function pointers using MSFindSymbol not here. We'll use dispatch_source signal? no.
-        // Simple: override by rebinding common calls through Objective-C runtime not possible.
-        // Instead hook UIApplication terminate methods.
+        // rebind C-level exit/abort/_exit
+        rebind_symbol("exit", (void *)my_exit, (void **)&orig_exit);
+        rebind_symbol("_exit", (void *)my__exit, (void **)&orig__exit);
+        rebind_symbol("abort", (void *)my_abort, (void **)&orig_abort);
+        // also resolve originals if not rebound
+        if (!orig_exit) orig_exit = (void(*)(int))dlsym(RTLD_DEFAULT, "exit");
+        if (!orig__exit) orig__exit = (void(*)(int))dlsym(RTLD_DEFAULT, "_exit");
+        if (!orig_abort) orig_abort = (void(*)(void))dlsym(RTLD_DEFAULT, "abort");
         Class ui = objc_getClass("UIApplication");
         if (ui) {
             SEL t1 = NSSelectorFromString(@"terminateWithSuccess");
