@@ -6,15 +6,15 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build
+      - name: Build dylib
         run: |
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           xcrun -sdk iphoneos clang -arch arm64 -dynamiclib \
             -isysroot "$SDK" -miphoneos-version-min=15.0 \
-            -framework Foundation -fobjc-arc \
-            -o libloader_stub stub.m
-          ls -lh libloader_stub
+            -framework Foundation \
+            -o 8BPStub.dylib stub.m
+          ls -lh 8BPStub.dylib
       - uses: actions/upload-artifact@v4
         with:
-          name: stub
-          path: libloader_stub
+          name: 8bpstub
+          path: 8BPStub.dylib
